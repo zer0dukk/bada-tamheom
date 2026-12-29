@@ -141,8 +141,12 @@ export class Sites {
     const m = new THREE.InstancedMesh(plants.palm(), mat({ double: 1, sway: 1, swim: [.9, .012, .3] }), list.length); list.forEach((q, i) => m.setMatrixAt(i, q)); m.frustumCulled = false; this.scene.add(m); this.palms = m;
   }
   bottle() {
-    const M = new Mesher(); M.add(cyl(.16, .16, .42, 10), ['#7fd8c8', '#c9fff2'], null, .7); M.add(cyl(.06, .14, .14, 10), '#a9f2e4', T(0, .28, 0), .7); M.add(cyl(.055, .055, .12, 8), '#a9744a', T(0, .4, 0)); M.add(cyl(.07, .07, .3, 8), '#fff3d2', T(0, 0, 0), .9); const g = M.build();
-    LETTERS.forEach((l, i) => { const m = new THREE.Mesh(g, mat({ glow: 1 })), y = height(l.x, l.z); m.position.set(l.x, y + .45, l.z); m.rotation.set(.5, i, .9); m.scale.setScalar(1.5); this.scene.add(m); this.bottles.push({ i, m, pos: V(l.x, y + .6, l.z) }); this.flora.clear.push([l.x, l.z, 1.6]); });
+    // 투명한 유리병 안에 리본으로 묶은 편지. 유리는 가장자리와 반짝이는 줄만 진하게 그려 속이 비친다
+    const M = new Mesher(), roll = (y, h, r, c, gl) => M.add(cyl(r, r, h, 14), c, T(.015, y, 0, 0, 0, .1), gl); roll(-.01, .4, .088, '#fff3d0', .75); roll(-.01, .405, .05, '#d9b982', .3); roll(-.01, .06, .096, '#d8402f', .6); M.add(cyl(.062, .05, .13, 12), '#a86f42', T(0, .5, 0), .3); const g = M.build();
+    const glass = new THREE.LatheGeometry([[.001, -.27], [.15, -.27], [.185, -.24], [.19, -.18], [.19, .14], [.17, .22], [.1, .3], [.066, .35], [.064, .45], [.085, .455], [.085, .5], [.066, .505]].map(q => new THREE.Vector2(...q)), 24);
+    const gm = new THREE.ShaderMaterial({ uniforms: U, transparent: true, depthWrite: false, vertexShader: 'varying vec3 n,v; void main(){ vec4 m=modelViewMatrix*vec4(position,1.); n=normalMatrix*normal; v=-m.xyz; gl_Position=projectionMatrix*m; }',
+      fragmentShader: 'varying vec3 n,v; uniform vec3 uWLit; void main(){ float d=length(v); vec3 N=n/max(length(n),1e-4), V=v/max(d,1e-4); float f=1.-clamp(abs(dot(N,V)),0.,1.); float rim=f*f, s=smoothstep(.9,.97,dot(N,normalize(vec3(-.55,.35,.75))))+.5*smoothstep(.95,.98,dot(N,normalize(vec3(.7,.1,.7)))); vec3 c=mix(vec3(.45,.8,.74),vec3(.9,1.,.97),clamp(rim+s,0.,1.))*(.45+.55*clamp(uWLit,0.,1.)); gl_FragColor=vec4(c,clamp(.1+rim*.75+s*.7,0.,.9)*exp(-d*.022)); }' });
+    LETTERS.forEach((l, i) => { const m = new THREE.Mesh(g, mat({ glow: 1 })), y = height(l.x, l.z), o = new THREE.Mesh(glass, gm); o.renderOrder = 5; m.add(o); m.position.set(l.x, y + .75, l.z); m.rotation.set(.25, i, .35); m.scale.setScalar(2.7); this.scene.add(m); this.bottles.push({ i, m, pos: V(l.x, y + .9, l.z) }); this.flora.clear.push([l.x, l.z, 3]); });
   }
   pillars() { // 수면 위로 희미하게 새어 나오는 빛
     const g = new THREE.CylinderGeometry(5, 9, 90, 20, 1, true).translate(0, 45, 0), mk = () => new THREE.ShaderMaterial({ uniforms: { ...U, k: { value: 0 }, c: { value: new THREE.Color('#7ff5e6') } }, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, vertexShader: 'varying float y; varying vec3 n,v; void main(){ y=position.y/90.; vec4 m=modelViewMatrix*vec4(position,1.); n=normalMatrix*normal; v=-m.xyz; gl_Position=projectionMatrix*m; }', fragmentShader: 'varying float y; varying vec3 n,v; uniform float k,uNight,uUnder,uTime; uniform vec3 c; void main(){ float f=pow(abs(dot(normalize(n),normalize(v))),2.); gl_FragColor=vec4(c*f*pow(1.-y,2.2)*k*(.14+.3*uNight)*(.8+.2*sin(uTime*.7))*(1.-uUnder),1.); }' });
@@ -173,7 +177,9 @@ export class Sites {
     }
     this.beam.rotation.y = t * .35;
     { const s = this.list.whale, g = this.ghost, u = g.material.userData.u.uGlow; u.value += (s.wake * .5 - u.value) * damp(.4, dt); g.visible = s.group.visible && u.value > .02; const a = t * .11, y = height(s.p.x, s.p.z) + 26 + Math.sin(t * .13) * 5; g.position.set(s.p.x + Math.cos(a) * 26, y, s.p.z + Math.sin(a) * 26); g.rotation.set(0, -a, -.18); }
-    for (const b of this.bottles) if (b.m.visible) { const d = b.pos.distanceTo(P); if (d < 70 && Math.random() < dt * 2.2) fx.p.emit(b.pos.x + (Math.random() - .5) * .6, b.pos.y, b.pos.z + (Math.random() - .5) * .6, 0, .9, 0, [.55, .5, .28], .12, 3.4); b.m.rotation.y += dt * .3; }
+    for (const b of this.bottles) if (b.m.visible) { const d = b.pos.distanceTo(P); if (d < 70) { const day = b.pos.y > -45 ? 1.7 : 1; // 밝은 물에서는 알갱이가 묻혀서 더 크게. 병 둘레를 천천히 도는 알갱이와 위로 오르는 몇 개
+      if (Math.random() < dt * 24 * day) { const a = Math.random() * TAU, r = .8 + Math.random() * 1.1, w = .7 + Math.random() * .5; fx.p.emit(b.pos.x + Math.cos(a) * r, b.pos.y - .5 + Math.random() * 1.6, b.pos.z + Math.sin(a) * r, -Math.sin(a) * w, .25 + Math.random() * .3, Math.cos(a) * w, Math.random() < .5 ? [1, .42, .3] : [1, .8, .5], (.07 + Math.random() * .08) * (1 + d * .04) * day, 2.6); }
+      if (Math.random() < dt * 7 * day) fx.p.emit(b.pos.x + (Math.random() - .5) * .5, b.pos.y + 1 + Math.random() * 5, b.pos.z + (Math.random() - .5) * .5, 0, .9, 0, [1, .42, .3], (.12 + d * .006) * day, 3); } b.m.rotation.y += dt * .3; }
   }
   /** 구조물에 부딪히면 밀어낸다 */
   resolve(p, r) {
