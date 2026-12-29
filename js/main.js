@@ -110,9 +110,20 @@ class Game {
       if (k === 'clam') { this.sound.clam(); this.p.burst(site.clam.pos, 70, [.9, .8, .55], 2, .15, 3, -.5); }
       if (k === 'wake') { s.awake.add(site.p.id); this.wakeUp(site); }
       if (k === 'gate') { if (s.songs.size < 7) note = `음이 ${7 - s.songs.size}개 더 필요해요`; else if (!s.done && this.mode === 'play') this.ending(); }
-    }); const near = Object.values(this.sites.list).find(z => z.clam && !z.clam.want && z.clam.pos.distanceTo(o) < (big ? 27 : 17)); if (!note && near) { const n = near.seals.filter(z => z.lit).length; note = `먼저 주변의 돌 앞에서 노래하세요 (${n} / ${near.seals.length})`; } if (note) this.ui.toast(note);
+    }); const near = Object.values(this.sites.list).find(z => z.clam && !z.clam.want && z.clam.pos.distanceTo(o) < (big ? 27 : 17)); if (!note && near) { const n = near.seals.filter(z => z.lit).length; note = `먼저 주변의 돌 앞에서 노래하세요 (${n} / ${near.seals.length})`; } { const e = this.echo(o); if (!note && e) note = e; } if (note) this.ui.toast(note);
     if (s.done && this.pl.diving && !this.pl.ride && this.star.dist > 260 && height(o.x, o.z) < -48 && o.y < -12) { const a = this.look.yaw + .5, D = 150; this.star.pos.set(o.x + Math.sin(a) * D, Math.min(o.y - 5, -28), o.z + Math.cos(a) * D); this.star.o.home = [o.x, o.z]; this.star.yaw = a + Math.PI; this.star.call = 40; }
     this.pets.sing(o, this.pl.diving ? 24 : 34); this.guide();
+  }
+  /** 고래의 음: 아직 찾지 않은 편지와 상자가 거리만큼 늦게 대답한다 */
+  echo(o) {
+    if (!this.state.songs.has(5)) return ''; const R = 170, l = [], add = (p, chest) => { const d = Math.hypot(p.x - o.x, p.z - o.z); if (d < R) l.push({ p, chest, t: -.4 - d / 60 }); };
+    for (const b of this.sites.bottles) if (b.m.visible) add(b.pos, 0); for (const q of this.chests.list) if (!this.chests.has(q)) add(q.pos, 1); this.echoes = l;
+    const c = l.filter(e => e.chest).length, n = l.length - c; return l.length ? `가까이에 ${[n && `편지 ${n}개`, c && `보물상자 ${c}개`].filter(Boolean).join(', ')}` : '';
+  }
+  /** 대답하는 빛기둥. 물이 흐려도 보이게 알갱이로 그린다 */
+  answer(dt) {
+    this.echoes = (this.echoes || []).filter(e => { const was = e.t; e.t += dt; if (e.t < 0) return true; if (was < 0) this.sound.seal(e.chest ? 3 : 1); if (!this.pl.diving) return false;
+      const far = clamp(e.p.distanceTo(this.pl.pos) / 60, .5, 2.6), top = Math.min(34, -e.p.y - 1.5), c = e.chest ? [1, .72, .25] : [.35, .85, 1]; for (let i = 0; i < 2; i++) if (Math.random() < dt * 26) this.p.emit(e.p.x + (Math.random() - .5) * .9, e.p.y + Math.random() * top * Math.min(1, e.t / 1.4), e.p.z + (Math.random() - .5) * .9, 0, 1.6, 0, c, .34 * far, 2.2); return e.t < 7; });
   }
   /** 길잡이 빛: 가장 가까운, 아직 깨우지 않은 곳으로 헤엄친다 */
   guide() {
@@ -153,7 +164,7 @@ class Game {
     else { const w = this.ship.g.localToWorld(V(-.1, .47, -2.1)); pl.pos.copy(w); pl.yaw = b.yaw; pl.speed = b.v; }
     if (this.mode !== 'title') { this.streams.update(dt); this.rare.update(dt); this.events.update(dt); } this.chests.update(dt); this.life.update(dt, pl, this.fx); this.camera(dt); this.pets.update(dt); this.drawDiver(dt, t);
     if (U.uPulseA.value > 0) { const q = U.uPulse.value; q.w += dt * 34; U.uPulseA.value = Math.max(0, U.uPulseA.value - dt * 34 / (this.pulseMax || 75)); }
-    for (const w of this.wisps) { w.l -= dt; w.a += dt; const d = w.t.clone().sub(w.p); if (d.length() < 3) w.l = Math.min(w.l, .3); d.normalize().multiplyScalar((pl.diving ? 11 : 24) * dt * smooth(0, .8, w.a)); if (!pl.diving) d.y = 0; w.p.add(d); if (pl.diving) { const f = height(w.p.x, w.p.z) + 2.5; w.p.y = clamp(w.p.y, f, Math.max(f, -1.5)); } else w.p.y = waveHeight(w.p.x, w.p.z) + 1.3; for (let i = 0; i < 3; i++) this.p.emit(w.p.x + Math.sin(w.a * 6 + i) * .35, w.p.y + Math.cos(w.a * 5 + i * 2) * .35, w.p.z + Math.cos(w.a * 6 + i) * .35, 0, .1, 0, i ? [.2, .75, .65] : [1, .9, .6], pl.diving ? .17 : .3, 1.7); } this.wisps = this.wisps.filter(w => w.l > 0);
+    for (const w of this.wisps) { w.l -= dt; w.a += dt; const d = w.t.clone().sub(w.p); if (d.length() < 3) w.l = Math.min(w.l, .3); d.normalize().multiplyScalar((pl.diving ? 11 : 24) * dt * smooth(0, .8, w.a)); if (!pl.diving) d.y = 0; w.p.add(d); if (pl.diving) { const f = height(w.p.x, w.p.z) + 2.5; w.p.y = clamp(w.p.y, f, Math.max(f, -1.5)); } else w.p.y = waveHeight(w.p.x, w.p.z) + 1.3; for (let i = 0; i < 3; i++) this.p.emit(w.p.x + Math.sin(w.a * 6 + i) * .35, w.p.y + Math.cos(w.a * 5 + i * 2) * .35, w.p.z + Math.cos(w.a * 6 + i) * .35, 0, .1, 0, i ? [.2, .75, .65] : [1, .9, .6], pl.diving ? .17 : .3, 1.7); } this.wisps = this.wisps.filter(w => w.l > 0); this.answer(dt);
     this.sites.update(dt, pl, this.fx, this.state.songs, s => this.pearl(s)); this.p.update(dt); if ((this.acc += dt) > .25) { this.slow(this.acc); this.acc = 0; }
     this.look3d(dt);
   }
@@ -183,7 +194,6 @@ class Game {
     if (h > top) { const e = 2, gx = height(pl.pos.x + e, pl.pos.z) - height(pl.pos.x - e, pl.pos.z), gz = height(pl.pos.x, pl.pos.z + e) - height(pl.pos.x, pl.pos.z - e), n = Math.hypot(gx, gz) || 1; pl.pos.x -= gx / n * dt * 9; pl.pos.z -= gz / n * dt * 9; pl.pos.y = top; } const D = Math.hypot(pl.pos.x, pl.pos.z); if (D > WORLD_R + 60) { pl.pos.x -= pl.pos.x / D * 14 * dt; pl.pos.z -= pl.pos.z / D * 14 * dt; }
     pl.speed = v.length(); if (pl.speed > .8 && ay > .2) { const w = Math.atan2(v.x, v.z); let q = w - pl.yaw; q = Math.atan2(Math.sin(q), Math.cos(q)); pl.yaw += q * damp(4, dt); this.bank = lerp(this.bank || 0, clamp(-q * 1.1, -.6, .6), damp(3, dt)); } else this.bank = (this.bank || 0) * Math.exp(-dt * 3);
     if (Math.random() < dt * (1.1 + pl.speed * .16) && !pl.surf) { const n = 2 + Math.floor(Math.random() * 4); for (let i = 0; i < n; i++) this.p.emit(pl.pos.x + (Math.random() - .5) * .3, pl.pos.y + .5, pl.pos.z + (Math.random() - .5) * .3, (Math.random() - .5) * .5, 1.2 + Math.random(), (Math.random() - .5) * .5, [.22, .36, .4], .05 + Math.random() * .07, 2.8, -.6); if (Math.random() < .3) this.sound.bubble(); }
-    if (this.state.songs.has(5) && fast && pl.speed > 9) for (let i = 0; i < 2; i++) { const a = U.uTime.value * 9 + i * Math.PI; this.p.emit(pl.pos.x + Math.cos(a) * .7, pl.pos.y + Math.sin(a) * .7, pl.pos.z - Math.sin(a) * .4, 0, 0, 0, [.12, .5, .6], .15, 1.5); }
   }
   drawDiver(dt, t) {
     const g = this.diver.g, pl = this.pl, songs = this.state.songs.size; g.visible = !this.photo.on; g.position.copy(pl.pos);
