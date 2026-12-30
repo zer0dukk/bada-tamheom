@@ -12,7 +12,7 @@ export const U = {
   uWLit: u(COL('#2fb4c8')), uWDeep: u(COL('#052447')), uShallow: u(COL('#35c4b5')), uBody: u(COL('#0a4f78')),
   uLampPos: u(V3()), uLampDir: u(V3(0, 0, 1)), uLampPow: u(0), uLampReach: u(1),
   uPulse: u(new THREE.Vector4(0, 0, 0, 0)), uPulseA: u(0),
-  uSpots: u([...Array(9)].map(() => new THREE.Vector4())), uCaus: u(null), uNoise: u(null), uHM: u(null), uSea: u(.6), uBoat: u(new THREE.Vector4(0, 0, 1, 0)), uBoatV: u(0)
+  uSpots: u([...Array(9)].map(() => new THREE.Vector4())), uCaus: u(null), uNoise: u(null), uHM: u(null), uSea: u(.6), uDeepK: u(1), uBoat: u(new THREE.Vector4(0, 0, 1, 0)), uBoatV: u(0)
 };
 
 function noiseTexture() {
@@ -51,10 +51,13 @@ export function initTextures(hm) { U.uNoise.value = noiseTexture(); U.uCaus.valu
 const SAFE = /* glsl */`
 float sst(float a,float b,float x){ float t=clamp((x-a)/(b-a),0.,1.); return t*t*(3.-2.*t); }
 float fin1(float x){ return (floatBitsToUint(x)&0x7f800000u)==0x7f800000u?0.:x; }
+// exp(-x) 대신 쓴다. 어떤 GPU 에서도 0..1 을 벗어날 수 없어 깊은 물이 하얗게 넘치지 않는다 (오차 0.1% 안팎)
+float dk(float x){ x=max(x,0.)*.125; float r=1./(1.+x*(1.+x*(.5+x*(.1666667+x*.0416667)))); r*=r; r*=r; return clamp(r*r,0.,1.); }
+vec3 dk3(vec3 x){ return vec3(dk(x.x),dk(x.y),dk(x.z)); }
 vec3 sane(vec3 c,float hi){ return clamp(vec3(fin1(c.r),fin1(c.g),fin1(c.b)),0.,hi); }
 `;
 const DECL = SAFE + /* glsl */`
-uniform float uTime,uUnder,uFogK,uAirK,uNight,uDay,uGlowAll,uCloud,uAurora,uLampPow,uLampReach,uPulseA,uSea,uBoatV;
+uniform float uTime,uUnder,uFogK,uAirK,uNight,uDay,uGlowAll,uCloud,uAurora,uLampPow,uLampReach,uPulseA,uSea,uBoatV,uDeepK;
 uniform vec3 uLightDir,uSunDir,uMoonDir,uLightCol,uSky0,uSky1,uSkyS,uWLit,uWDeep,uShallow,uBody,uLampPos,uLampDir;
 uniform vec4 uPulse,uBoat,uSpots[9]; uniform sampler2D uCaus,uNoise,uHM;
 vec3 skyBase(vec3 d){
@@ -63,10 +66,10 @@ vec3 skyBase(vec3 d){
   float s=max(dot(d,uSunDir),0.);
   return c+uSkyS*(pow(s,5.)*.22+pow(s,48.)*.55);
 }
-float eff(float d){ return 90.*(1.-exp(-d/110.))+d*.05; } // 깊어질수록 천천히 어두워진다
+float eff(float d){ return 90.*(1.-dk(d/110.))+d*.05; } // 깊어질수록 천천히 어두워진다
 vec3 waterFog(vec3 dir){
-  float dep=eff(max(0.,-cameraPosition.y));
-  vec3 c=mix(uWDeep,uWLit,exp(-dep*.021)*(.62+.38*sst(-1.,.7,dir.y)));
+  // 카메라 깊이에 따른 감쇠(uDeepK)는 자바스크립트에서 계산해 넘긴다
+  vec3 c=mix(uWDeep,uWLit,clamp(uDeepK*(.62+.38*sst(-1.,.7,dir.y)),0.,1.));
   return c*mix(.5,1.25,sst(-.9,.9,dir.y));
 }
 vec3 waterBody(float dep){ vec3 c=mix(uShallow,uBody,1.-exp(-max(dep,0.)*.085)); return c*mix(1.,.5,sst(60.,320.,dep)); }
@@ -76,23 +79,23 @@ vec3 shade(vec3 lit,vec3 alb,vec3 em,vec3 wp,vec3 n){
   vec3 v=wp-cameraPosition; float d=length(v); vec3 dir=v/max(d,1e-4);
   float dep=max(0.,-wp.y);
   if(dep>0.||uUnder>.5){
-    lit*=exp(-eff(dep)*vec3(.05,.017,.011))*mix(1.,.8,step(.01,dep));
+    lit*=dk3(eff(dep)*vec3(.05,.017,.011))*mix(1.,.8,step(.01,dep));
     vec2 q=wp.xz+uLightDir.xz*dep*.35;
     float c1=texture2D(uCaus,q*.052+vec2(uTime*.011,uTime*.007)).r,c2=texture2D(uCaus,q*.067+vec2(-uTime*.009,uTime*.012)+.37).r;
     float ca=min(c1,c2);
-    lit+=alb*uLightCol*ca*2.6*exp(-dep*.045)*sst(0.,1.4,dep)*(.25+.75*max(n.y,0.));
+    lit+=alb*uLightCol*ca*2.6*dk(dep*.045)*sst(0.,1.4,dep)*(.25+.75*max(n.y,0.));
     lit+=alb*waterFog(n)*.34;
     vec3 L=uLampPos-wp; float ld=max(length(L),1e-3); L/=ld;
     float cone=sst(.62,.97,dot(-L,uLampDir));
-    lit+=alb*vec3(1.,.93,.78)*uLampPow*(cone*2.6+.22)*(1.-.5*exp(-ld*ld*.02))*(.25+.75*max(dot(n,L),0.))/(1.+ld*ld*.018/uLampReach);
+    lit+=alb*vec3(1.,.93,.78)*uLampPow*(cone*2.6+.22)*(1.-.5*dk(ld*ld*.02))*(.25+.75*max(dot(n,L),0.))/(1.+ld*ld*.018/uLampReach);
   }
   float pd=distance(wp,uPulse.xyz),pr=pd-uPulse.w;
-  float ring=uPulseA*(exp(-pr*pr*.09)+.22*step(pr,0.)*exp(min(pr,0.)*.12));
+  float ring=uPulseA*(dk(pr*pr*.09)+.22*step(pr,0.)*dk(-pr*.12));
   lit+=(alb*.7+vec3(.02,.05,.06))*vec3(.45,1.,.95)*ring*1.6;
   em*=1.+ring*3.+uGlowAll*.8;
   if(uUnder>.5){
-    float fk=d*uFogK*.55,f=1.-exp(-d*uFogK-fk*fk*fk);
-    lit=mix(lit,waterFog(dir),f)+em*exp(-d*uFogK*.55);
+    float fk=d*uFogK*.55,f=1.-dk(d*uFogK+fk*fk*fk);
+    lit=mix(lit,waterFog(dir),f)+em*dk(d*uFogK*.55);
   }else{
     lit+=em;
     if(dep>0.){ float path=dep/max(.18,-dir.y); lit=mix(lit,waterBody(dep),1.-exp(-path*.075)); }
@@ -283,7 +286,7 @@ void main(){
     if(dot(T,T)<.01) T=normalize(vec3(dir.x,.02,dir.z));
     vec3 sk=skyBase(T)*.95+uSkyS*pow(max(dot(T,uSunDir),0.),260.)*16.+uLightCol*uNight*pow(max(dot(T,uMoonDir),0.),400.)*4.;
     c=mix(body+uWLit*.25*pow(max(gr.x+gr.y,0.),1.2),sk*mix(vec3(1.),uWLit*2.2+.25,.35),win);
-    float f=max(1.-exp(-d*uFogK*1.05),sst(55.,115.,-cameraPosition.y)); gl_FragColor=vec4(mix(sane(c,16.),waterFog(dir),f),1.); return;
+    float f=max(1.-dk(d*uFogK*1.05),sst(55.,115.,-cameraPosition.y)); gl_FragColor=vec4(mix(sane(c,16.),waterFog(dir),f),1.); return;
   }
   vec3 V=-dir; float nv=max(dot(n,V),0.02); float F=.02+.98*pow(1.-nv,5.); F*=mix(1.,.72,sst(100.,1200.,d));
   vec3 R=reflect(dir,n); R.y=abs(R.y)+.015; R=normalize(R);
@@ -321,7 +324,7 @@ export function makeShafts(n = 46) {
   vec3 sd=normalize(cross(ax,p-cameraPosition)); p+=sd*position.x*aI.z*(1.+position.y*.8);
   float e=length(q)/45.; vA=(1.-sst(.55,1.,e))*sst(.06,.22,e)*(.35+.65*pow(.5+.5*sin(uTime*(.25+aI.w*.4)+aI.w*40.),2.));
   vU=vec2(position.x*2.,position.y); gl_Position=projectionMatrix*viewMatrix*vec4(p,1.); }`,
-    DECL + `varying vec2 vU; varying float vA; void main(){ float k=sst(0.,.1,vU.y)*pow(max(1.-abs(vU.x),0.),1.6)*pow(max(1.-vU.y,0.),1.5)*vA*exp(-max(-cameraPosition.y,0.)*.03);
+    DECL + `varying vec2 vU; varying float vA; void main(){ float k=sst(0.,.1,vU.y)*pow(max(1.-abs(vU.x),0.),1.6)*pow(max(1.-vU.y,0.),1.5)*vA*dk(-cameraPosition.y*.03);
   gl_FragColor=vec4((uWLit*.7+uLightCol*.06)*k*.42*(.25+.75*uDay),1.); }`);
   const s = new THREE.Mesh(g, m); s.frustumCulled = false; s.renderOrder = 7; return s;
 }
@@ -437,6 +440,7 @@ void main(){ vec2 q=vU; float w=(uUnder*.0011+wet*.012)*calm; q+=vec2(sin(q.y*17
   pass(m, target) { this.quad.material = m; this.r.setRenderTarget(target); this.r.render(this.sc, this.cam); }
   /** out 을 주면 화면 대신 거기에 그린다 */
   render(scene, camera, out = null) {
+    { const d = Math.max(0, -camera.position.y); U.uDeepK.value = Math.exp(-(90 * (1 - Math.exp(-d / 110)) + d * .05) * .021); }
     this.r.setRenderTarget(this.main); this.r.render(scene, camera);
     let src = this.main;
     for (let i = 0; i < 5; i++) { this.down.uniforms.t.value = src.texture; this.down.uniforms.px.value.set(1 / src.width, 1 / src.height); this.down.uniforms.first.value = i ? 0 : 1; this.pass(this.down, this.lv[i]); src = this.lv[i]; }
